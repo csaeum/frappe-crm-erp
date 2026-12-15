@@ -183,6 +183,23 @@ docker compose down
 
 <!-- README.md - Frappe CRM + ERPNext - ENDE -->
 
+## CI/CD & Releases
+
+Die Pipeline (`.forgejo/workflows/ci.yml`) läuft self-hosted auf Forgejo, ganz ohne externe Actions (Checkout per `git clone`):
+
+- **`security`**: Gitleaks (Historie), Trivy und Semgrep.
+- **`validate`**: `docker compose config -q` für alle Startvarianten, `yamllint`, `apps.json` und ShellCheck für `build.sh`.
+- **`release`** (nur Tag `vJJJJ-MM-X`): baut ein schlankes Deploy-ZIP und legt ein **Forgejo-Release** mit Änderungsliste an. Die Liste kommt aus den Commits seit dem vorigen Release.
+
+Release auslösen (nach dem Merge in `main`):
+
+```bash
+git tag -a v2026-12-1 -m "Release v2026-12-1"
+git push origin v2026-12-1
+```
+
+Details siehe `CICD-Actions.md`.
+
 ## Lizenz
 
 Copyright (C) 2026 Christian Säum – web-seo-consulting.eu

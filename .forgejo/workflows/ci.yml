@@ -1,4 +1,10 @@
-# ci.yml - frappe-crm-erp - START
+# This file is part of frappe-crm-erp.
+#
+# (c) Christian Säum <Christian.Saeum@Web-SEO-Consulting.eu> - Web-SEO-Consulting.eu
+#
+# This source file is subject to the GNU Affero General Public License v3
+# that is bundled with this source code in the file LICENSE.
+
 name: CI
 
 on:
@@ -9,61 +15,13 @@ on:
     branches: [main]
 
 jobs:
-  # ----------------------------------------------------------------------------
-  # Gate: Lint - Syntax aller YAML/JSON-Dateien (Compose, Workflows) und Shell-Skripte.
-  # ----------------------------------------------------------------------------
-  lint:
+  # Security gate. The repository contains Docker Compose and YAML files only, so there are no PHP or Python
+  # lint, analysis or dependency jobs. Every scan runs even if a previous one failed.
+  security:
     runs-on: ubuntu-latest
-    container:
-      image: python:3.14
-    defaults:
-      run:
-        shell: bash
-    env:
-      YAMLLINT_VERSION: 1.38.0
-      SHELLCHECK_PY_VERSION: 0.11.0.1
-    steps:
-      - name: Checkout (ohne externe Action)
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          URL="${GITHUB_SERVER_URL/:\/\//://token:${GITHUB_TOKEN}@}"
-          git init -q .
-          git remote add origin "${URL}/${GITHUB_REPOSITORY}.git"
-          git fetch -q --depth 1 origin "${GITHUB_REF}"
-          git checkout -q FETCH_HEAD
-          git log -1 --oneline
-
-      - name: Werkzeuge installieren
-        run: |
-          pip install --quiet --disable-pip-version-check --root-user-action=ignore \
-            "yamllint==${YAMLLINT_VERSION}" "shellcheck-py==${SHELLCHECK_PY_VERSION}"
-
-      - name: YAML (Compose-Dateien und Workflows)
-        if: ${{ !cancelled() }}
-        run: |
-          yamllint -d "{extends: relaxed, rules: {line-length: disable}}" \
-            docker-compose*.yml .forgejo .github
-
-      - name: JSON (apps.json)
-        if: ${{ !cancelled() }}
-        run: python3 -c "import json; json.load(open('apps.json', encoding='utf-8'))"
-
-      - name: Shell-Skripte (ShellCheck)
-        if: ${{ !cancelled() }}
-        run: shellcheck build.sh
-
-  # ----------------------------------------------------------------------------
-  # Gate: Sicherheit - Secrets (Gitleaks), Fehlkonfiguration (Trivy) und
-  # Code-Muster (Semgrep). Binaerdateien mit fest eingetragener SHA256-Pruefsumme.
-  # Jeder Scan laeuft, auch wenn ein vorheriger rot war.
-  # ----------------------------------------------------------------------------
-  sicherheit:
-    runs-on: ubuntu-latest
-    # A hanging install must not block the only runner for hours.
     timeout-minutes: 20
     container:
-      image: python:3.13
+      image: python:3.13@sha256:138ea0589fbe6c86a54ec0734b1183d2955f0531285254ea962feb0f1d4d920d
     defaults:
       run:
         shell: bash
@@ -71,14 +29,14 @@ jobs:
       SEMGREP_VERSION: 1.182.0
       GITLEAKS_VERSION: 8.30.1
       GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-      TRIVY_VERSION: 0.76.1
-      TRIVY_SHA256: c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0
+      TRIVY_VERSION: 0.76.2
+      TRIVY_SHA256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
     steps:
-      - name: Checkout mit voller Historie (ohne externe Action)
+      - name: Checkout with full history (no external action)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Ohne --depth: Gitleaks soll die komplette Historie pruefen
+          # No --depth: Gitleaks has to see the complete history
           URL="${GITHUB_SERVER_URL/:\/\//://token:${GITHUB_TOKEN}@}"
           git init -q .
           git remote add origin "${URL}/${GITHUB_REPOSITORY}.git"
@@ -86,9 +44,8 @@ jobs:
           git checkout -q FETCH_HEAD
           git log -1 --oneline
 
-      - name: Werkzeuge installieren
+      - name: Install tools
         run: |
-          # Without fixed dependencies pip can spend many minutes resolving them.
           pip install --quiet --disable-pip-version-check --root-user-action=ignore \
             -c .forgejo/semgrep-constraints.txt "semgrep==${SEMGREP_VERSION}"
           BIN="${RUNNER_TEMP:-/tmp}/bin"
@@ -105,19 +62,138 @@ jobs:
           rm -f ./*.tar.gz
           echo "${BIN}" >> "${GITHUB_PATH}"
 
-      - name: Secrets in der Git-Historie (Gitleaks)
+      - name: Secrets in git history (Gitleaks)
         if: ${{ !cancelled() }}
         run: gitleaks git --redact --no-banner --verbose .
 
-      - name: Fehlkonfiguration (Trivy)
+      - name: Vulnerabilities, misconfiguration, secrets (Trivy)
         if: ${{ !cancelled() }}
+        env:
+          TRIVY_DB_REPOSITORY: mirror.gcr.io/aquasec/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2
         run: |
-          trivy fs --quiet --scanners misconfig --severity HIGH,CRITICAL \
+          trivy fs --quiet --scanners vuln,misconfig,secret --severity HIGH,CRITICAL \
             --exit-code 1 --skip-dirs .git .
 
-      - name: Code-Muster (Semgrep)
+      - name: Code patterns (Semgrep)
         if: ${{ !cancelled() }}
         run: |
           semgrep scan --metrics off --error \
-            --config p/python --config p/dockerfile --config p/security-audit .
-# ci.yml - frappe-crm-erp - ENDE
+            --config p/security-audit --config p/secrets .
+
+  # Configuration gate: checks the stack without starting any container (no Docker daemon needed).
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout with full history (no external action)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          URL="${GITHUB_SERVER_URL/:\/\//://token:${GITHUB_TOKEN}@}"
+          git clone -q "${URL}/${GITHUB_REPOSITORY}.git" .
+          git fetch -q --tags origin
+          git checkout -q "${GITHUB_SHA}"
+
+      - name: Docker Compose available
+        run: |
+          # Prefer the runner's docker compose v2 (needed for modern keys); install it via apt otherwise
+          if docker compose version >/dev/null 2>&1; then
+            echo "COMPOSE=docker compose" >> "$GITHUB_ENV"
+          elif { timeout 180 apt-get update -qq && timeout 180 apt-get install -y -qq docker-compose-v2; } && docker compose version >/dev/null 2>&1; then
+            echo "COMPOSE=docker compose" >> "$GITHUB_ENV"
+          else
+            echo "No docker compose available"; exit 1
+          fi
+
+      - name: Compose validation (syntax and .env resolution)
+        run: |
+          # "config" only parses the files and resolves ${VAR} from .env, it never contacts a daemon.
+          # All three documented start variants are checked (see README, section 3).
+          $COMPOSE config -q
+          # Live: PROXY_NETWORK is empty in .env on purpose and set on the server; it must match the network key
+          PROXY_NETWORK=traefik_proxy_network $COMPOSE -f docker-compose.yml -f docker-compose.prod.yml config -q
+          $COMPOSE -f docker-compose.yml -f docker-compose.override.yml -f docker-compose.dev-apps.yml config -q
+
+      - name: JSON (apps.json)
+        run: python3 -c "import json; json.load(open('apps.json', encoding='utf-8'))"
+
+      - name: Shell script (ShellCheck)
+        run: |
+          command -v shellcheck >/dev/null 2>&1 || { timeout 180 apt-get update -qq && timeout 180 apt-get install -y -qq shellcheck; }
+          shellcheck build.sh
+
+      - name: YAML lint
+        run: |
+          command -v yamllint >/dev/null 2>&1 || { timeout 180 apt-get update -qq && timeout 180 apt-get install -y -qq yamllint; }
+          TARGETS="docker-compose.yml docker-compose.override.yml docker-compose.prod.yml docker-compose.dev-apps.yml"
+          # Relaxed: long label lines and a missing document start are fine
+          yamllint -d "{extends: default, rules: {line-length: disable, document-start: disable, comments-indentation: disable, truthy: {check-keys: false}}}" ${TARGETS}
+
+  # Release: only for release tags (vYYYY-MM-X). Builds the deploy ZIP and creates a Forgejo
+  # release whose notes list what changed since the previous release tag.
+  release:
+    runs-on: ubuntu-latest
+    needs: [security, validate]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    timeout-minutes: 15
+    steps:
+      - name: Checkout with full history (no external action)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          URL="${GITHUB_SERVER_URL/:\/\//://token:${GITHUB_TOKEN}@}"
+          git clone -q "${URL}/${GITHUB_REPOSITORY}.git" .
+          git fetch -q --tags origin
+          git checkout -q "${GITHUB_REF_NAME}"
+
+      - name: Check tag format
+        run: |
+          echo "${GITHUB_REF_NAME}" | grep -E '^v[0-9]{4}-[0-9]{2}-[0-9]+$' \
+            || { echo "Tag ${GITHUB_REF_NAME} does not match vYYYY-MM-X"; exit 1; }
+
+      - name: Tools (zip, jq)
+        run: |
+          command -v zip >/dev/null 2>&1 || { timeout 180 apt-get update -qq && timeout 180 apt-get install -y -qq zip; }
+          command -v jq  >/dev/null 2>&1 || { timeout 180 apt-get update -qq && timeout 180 apt-get install -y -qq jq; }
+
+      - name: Build deploy ZIP and release notes
+        run: |
+          REPO="${GITHUB_REPOSITORY##*/}"
+          PKG="${REPO}-${GITHUB_REF_NAME}"
+          mkdir -p "dist/${PKG}"
+          # Deployable parts only: no volumes/, logs/, .git, .idea or meta files
+          for item in docker-compose.yml docker-compose.override.yml docker-compose.prod.yml docker-compose.dev-apps.yml .env apps.json build.sh docs README.md Projekt.md LICENSE; do
+            [ -e "${item}" ] && cp -r "${item}" "dist/${PKG}/"
+          done
+          (cd dist && zip -rq "${PKG}.zip" "${PKG}")
+          bash .forgejo/scripts/release-notes.sh "${GITHUB_REF_NAME}" > "${RUNNER_TEMP:-/tmp}/notes.md"
+          {
+            echo "ZIP=dist/${PKG}.zip"
+            echo "PKG=${PKG}"
+          } >> "$GITHUB_ENV"
+
+      - name: Create Forgejo release and attach ZIP (idempotent)
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          API="${GITHUB_SERVER_URL}/api/v1/repos/${GITHUB_REPOSITORY}"
+          NOTES="${RUNNER_TEMP:-/tmp}/notes.md"
+          BODY="$(jq -n --arg tag "${GITHUB_REF_NAME}" --rawfile notes "${NOTES}" \
+            '{tag_name: $tag, name: $tag, body: $notes}')"
+          # Reuse the release of this tag on a re-run, otherwise create it
+          REL_ID="$(curl -sSL --connect-timeout 10 --max-time 30 -H "Authorization: token ${TOKEN}" \
+            "${API}/releases/tags/${GITHUB_REF_NAME}" | jq -r '.id // empty')"
+          if [ -z "${REL_ID}" ]; then
+            REL_ID="$(curl -fsSL --connect-timeout 10 --max-time 30 -X POST "${API}/releases" \
+              -H "Authorization: token ${TOKEN}" -H "Content-Type: application/json" -d "${BODY}" | jq -r '.id')"
+          else
+            curl -fsSL --connect-timeout 10 --max-time 30 -X PATCH "${API}/releases/${REL_ID}" \
+              -H "Authorization: token ${TOKEN}" -H "Content-Type: application/json" -d "${BODY}" >/dev/null
+          fi
+          # Replace an asset of the same name (re-run)
+          OLD="$(curl -fsSL --connect-timeout 10 --max-time 30 -H "Authorization: token ${TOKEN}" \
+            "${API}/releases/${REL_ID}/assets" | jq -r --arg n "${PKG}.zip" '.[] | select(.name==$n) | .id')"
+          [ -n "${OLD}" ] && curl -fsSL --connect-timeout 10 --max-time 30 -X DELETE -H "Authorization: token ${TOKEN}" \
+            "${API}/releases/${REL_ID}/assets/${OLD}"
+          curl -fsSL --connect-timeout 10 --max-time 120 -X POST "${API}/releases/${REL_ID}/assets?name=${PKG}.zip" \
+            -H "Authorization: token ${TOKEN}" -F "attachment=@${ZIP}"

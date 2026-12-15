@@ -1,4 +1,10 @@
-# semgrep-constraints.txt - LeadScraper-Google
+# This file is part of frappe-crm-erp.
+#
+# (c) Christian Säum <Christian.Saeum@Web-SEO-Consulting.eu> - Web-SEO-Consulting.eu
+#
+# This source file is subject to the GNU Affero General Public License v3
+# that is bundled with this source code in the file LICENSE.
+
 # Fixed dependencies of semgrep (copied from the reference workflow).
 annotated-types==0.8.0
 anyio==4.16.0
