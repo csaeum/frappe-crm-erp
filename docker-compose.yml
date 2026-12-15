@@ -310,7 +310,7 @@ services:
   # (shyim sichert nur named volumes; sites ist bind-backed -> Ofelia-tar)
   # ========================================
   backup-helper:
-    image: alpine:3.21
+    image: alpine:3.25
     container_name: ${COMPOSE_PROJECT_NAME}-backup-helper
     command: ["tail", "-f", "/dev/null"]
     environment:
