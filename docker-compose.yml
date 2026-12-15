@@ -259,7 +259,7 @@ services:
   # Redis Cache (Sessions/Object-Cache, kein Volume, ephemer)
   # ========================================
   redis-cache:
-    image: redis:8.6-alpine
+    image: redis:8.12-alpine
     container_name: ${COMPOSE_PROJECT_NAME}-redis-cache
     restart: unless-stopped
     command: >
@@ -283,7 +283,7 @@ services:
   # Redis Queue (Background-Jobs, persistent)
   # ========================================
   redis-queue:
-    image: redis:8.6-alpine
+    image: redis:8.12-alpine
     container_name: ${COMPOSE_PROJECT_NAME}-redis-queue
     restart: unless-stopped
     command: >
