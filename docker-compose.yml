@@ -202,7 +202,7 @@ services:
   # ========================================
   ner-service:
     build:
-      context: https://git.web-seo-consulting.eu/Frappe-Projekte/LeadScraper-Google.git#main:ner-service
+      context: https://github.com/csaeum/LeadScraper-Google.git#main:ner-service
     image: ${COMPOSE_PROJECT_NAME}-ner-service:latest
     container_name: ${COMPOSE_PROJECT_NAME}-ner-service
     restart: unless-stopped
