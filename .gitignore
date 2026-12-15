@@ -1,0 +1,29 @@
+# .gitignore - frappe-crm-erp - START
+
+# ========================================
+# Laufzeitdaten (niemals ins Git)
+# ========================================
+volumes/
+logs/
+
+# ========================================
+# Lokal gebautes Image (nur Referenz, kein Artefakt hier)
+# ========================================
+dist/
+build.log
+
+# ========================================
+# Lokale Overrides / echte Secrets
+# ========================================
+.env.local
+.env.*.local
+docker-compose.*.local.yml
+docker-compose.*.local.yaml
+
+# ========================================
+# IDE / OS
+# ========================================
+*.iml
+.DS_Store
+
+# .gitignore - frappe-crm-erp - ENDE

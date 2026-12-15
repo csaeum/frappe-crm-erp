@@ -1,0 +1,58 @@
+# ========================================
+# docker-compose.dev-apps.yml - START
+# OPTIONAL, NICHT automatisch geladen (anders als docker-compose.override.yml).
+#
+# Zweck: Waehrend der aktiven Entwicklung eines Custom-Apps (z.B. LeadScraper-
+# Google) den lokalen Git-Checkout direkt in die laufenden Container mounten,
+# statt fuer jede Codeaenderung einen kompletten Image-Rebuild (~20-40 Min.,
+# siehe README.md Abschnitt 6) abzuwarten.
+#
+# WICHTIG - was das NICHT ersetzt:
+# - apps.json bleibt die einzige massgebliche Quelle fuer das gebaute Image
+#   (Live-Deployment, CI, reproduzierbare Builds). Dieses Overlay ist reiner
+#   Lokal-Komfort und veraendert das Image selbst nicht.
+# - Nach Codeaenderungen hier IMMER zusaetzlich mit dem echten apps.json/
+#   Rebuild-Weg gegentesten, bevor gepusht/live deployt wird - sonst kann
+#   der bind-gemountete Stand vom tatsaechlich gebauten Image abweichen.
+# - App-DATEN (angelegte Leads, Settings-Werte, Custom-Field-Inhalte) liegen
+#   ohnehin immer im "sites"-Volume, unabhaengig von diesem Overlay.
+#
+# Nutzung:
+#   docker compose -f docker-compose.yml -f docker-compose.override.yml -f docker-compose.dev-apps.yml up -d
+#   WICHTIG: docker-compose.override.yml MUSS hier explizit mit angegeben werden.
+#   Es wird nur automatisch geladen, wenn "docker compose up" komplett OHNE -f
+#   aufgerufen wird - sobald irgendein -f angegeben wird (wie hier fuer dieses
+#   Overlay noetig), ersetzt das die automatische Dateiauswahl vollstaendig.
+#   Ohne den expliziten Verweis fehlt der lokale Port-Zugriff ersatzlos
+#   (Symptom: Start laeuft fehlerfrei durch, aber Port 8080 ist nicht erreichbar).
+#
+# Neue Custom-Apps ergaenzen: Block wie unten fuer jeden Service duplizieren,
+# neue *_SRC_PATH-Variable in .env ergaenzen.
+# ========================================
+
+x-leadscraper-dev-mount: &leadscraper_dev_mount
+  # Mountet den REPO-ROOT (nicht den inneren leadscraper/-Paketordner!) - bench/pip
+  # erwarten unter apps/leadscraper die gleiche Struktur wie ein echtes "git clone"
+  # dorthin erzeugen wuerde: apps/leadscraper/pyproject.toml, apps/leadscraper/leadscraper/
+  # (das eigentliche Python-Paket) usw. Mountet man stattdessen nur den inneren
+  # leadscraper/-Ordner, fehlt eine Verschachtelungsebene und "import leadscraper"
+  # schlaegt komplett fehl (ModuleNotFoundError).
+  volumes:
+    - ${LEADSCRAPER_SRC_PATH:-../../Frappe-Projekte/LeadScraper-Google}:/home/frappe/frappe-bench/apps/leadscraper
+
+services:
+  backend:
+    <<: *leadscraper_dev_mount
+  websocket:
+    <<: *leadscraper_dev_mount
+  queue-short:
+    <<: *leadscraper_dev_mount
+  queue-long:
+    <<: *leadscraper_dev_mount
+  scheduler:
+    <<: *leadscraper_dev_mount
+  migrator:
+    <<: *leadscraper_dev_mount
+# ========================================
+# docker-compose.dev-apps.yml - ENDE
+# ========================================

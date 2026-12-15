@@ -1,0 +1,14 @@
+# ========================================
+# docker-compose.override.yml - START
+# Wird von "docker compose up" automatisch mitgeladen (kein -f noetig).
+# Lokaler Testzugriff ohne Traefik: direkter Port auf frontend.
+# Fuer Live-Deployment stattdessen docker-compose.prod.yml verwenden:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# ========================================
+services:
+  frontend:
+    ports:
+      - "${HTTP_PUBLISH_PORT:-8080}:8080"
+# ========================================
+# docker-compose.override.yml - ENDE
+# ========================================

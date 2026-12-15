@@ -1,0 +1,38 @@
+# ========================================
+# docker-compose.prod.yml - START
+# Live-Deployment: Traefik-Routing ueber die gemeinsame WSC Traefik-Instanz.
+# Muss explizit dazugeladen werden:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# NICHT gemeinsam mit docker-compose.override.yml verwenden (Port vs. Traefik).
+# ========================================
+services:
+  frontend:
+    networks:
+      - default
+      - ${PROXY_NETWORK}
+    labels:
+      # ----------------------------------------
+      # Traefik
+      # ----------------------------------------
+      - traefik.enable=true
+      - traefik.docker.network=${PROXY_NETWORK}
+      # HTTP -> HTTPS Redirect
+      - traefik.http.routers.${COMPOSE_PROJECT_NAME}-http.rule=${HOSTRULE}
+      - traefik.http.routers.${COMPOSE_PROJECT_NAME}-http.entrypoints=web-http
+      - traefik.http.routers.${COMPOSE_PROJECT_NAME}-http.middlewares=redirect-to-https@file
+      # HTTPS Router
+      - traefik.http.routers.${COMPOSE_PROJECT_NAME}.rule=${HOSTRULE}
+      - traefik.http.routers.${COMPOSE_PROJECT_NAME}.entrypoints=websecure-https
+      - traefik.http.routers.${COMPOSE_PROJECT_NAME}.tls.certresolver=letsEncrypt
+      - traefik.http.routers.${COMPOSE_PROJECT_NAME}.middlewares=redirect-to-non-www@file,geo-block@file
+      - traefik.http.services.${COMPOSE_PROJECT_NAME}.loadbalancer.server.port=8080
+
+networks:
+  default:
+    driver: bridge
+  traefik_proxy_network:
+    external: true
+    name: ${PROXY_NETWORK}
+# ========================================
+# docker-compose.prod.yml - ENDE
+# ========================================

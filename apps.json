@@ -1,0 +1,30 @@
+[
+  {
+    "url": "https://github.com/frappe/erpnext",
+    "branch": "version-16"
+  },
+  {
+    "url": "https://github.com/frappe/crm",
+    "branch": "v1.92.0"
+  },
+  {
+    "url": "https://git.web-seo-consulting.eu/Frappe-Projekte/LeadScraper-Google.git",
+    "branch": "main"
+  },
+  {
+    "url": "https://git.web-seo-consulting.eu/Frappe-Projekte/ecommerce_integrations.git",
+    "branch": "shopware6-dach"
+  },
+  {
+    "url": "https://github.com/alyf-de/erpnext_germany",
+    "branch": "version-16"
+  },
+  {
+    "url": "https://github.com/alyf-de/eu_einvoice",
+    "branch": "version-16"
+  },
+  {
+    "url": "https://github.com/alyf-de/erpnext_pdf-on-submit",
+    "branch": "version-16"
+  }
+]

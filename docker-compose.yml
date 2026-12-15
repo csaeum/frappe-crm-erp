@@ -1,0 +1,365 @@
+# ========================================
+# Frappe CRM + ERPNext - docker-compose.yml - START
+# WSC Standard Stack (Basis, immer aktiv)
+# Branch: develop (Frappe, ERPNext, CRM) - siehe apps.json
+# (frappe/frappe und frappe/erpnext haben keinen Branch "main")
+#
+# Lokaler Zugriff (Default): docker-compose.override.yml (Port, kein Traefik)
+# Live-Zugriff: docker-compose.prod.yml (Traefik/Autoheal-Labels, PROXY_NETWORK)
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# ========================================
+
+x-customizable-image: &customizable_image
+  image: ${CUSTOM_IMAGE:-frappe-crm-erp}:${CUSTOM_TAG:-develop}
+  pull_policy: ${PULL_POLICY:-missing}
+  restart: unless-stopped
+
+x-depends-on-configurator: &depends_on_configurator
+  depends_on:
+    configurator:
+      condition: service_completed_successfully
+
+x-backend-defaults: &backend_defaults
+  <<: [*depends_on_configurator, *customizable_image]
+  volumes:
+    - sites:/home/frappe/frappe-bench/sites
+
+x-logging: &default_logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+
+  # ========================================
+  # Setup (laeuft einmalig bei jedem Start, dann exit 0)
+  # ========================================
+  configurator:
+    <<: *backend_defaults
+    container_name: ${COMPOSE_PROJECT_NAME}-configurator
+    entrypoint:
+      - bash
+      - -c
+    command:
+      - >
+        ls -1 apps > sites/apps.txt;
+        bench set-config -g db_host $$DB_HOST;
+        bench set-config -gp db_port $$DB_PORT;
+        bench set-config -g redis_cache "redis://:$$REDIS_PASSWORD@$$REDIS_CACHE";
+        bench set-config -g redis_queue "redis://:$$REDIS_PASSWORD@$$REDIS_QUEUE";
+        bench set-config -g redis_socketio "redis://:$$REDIS_PASSWORD@$$REDIS_QUEUE";
+        bench set-config -gp socketio_port $$SOCKETIO_PORT;
+    environment:
+      TZ: ${TIMEZONE}
+      DB_HOST: db
+      DB_PORT: "3306"
+      REDIS_CACHE: redis-cache:6379
+      REDIS_QUEUE: redis-queue:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      SOCKETIO_PORT: 9000
+    depends_on:
+      db:
+        condition: service_healthy
+      redis-cache:
+        condition: service_healthy
+      redis-queue:
+        condition: service_healthy
+    restart: on-failure
+    logging: *default_logging
+
+  # ========================================
+  # Frappe App-Server (Gunicorn/Werkzeug)
+  # ========================================
+  backend:
+    <<: *backend_defaults
+    container_name: ${COMPOSE_PROJECT_NAME}-backend
+    environment:
+      TZ: ${TIMEZONE}
+      GUNICORN_THREADS: ${GUNICORN_THREADS:-4}
+      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-2}
+      GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-120}
+    logging: *default_logging
+
+  # ========================================
+  # Nginx (Assets + Reverse-Proxy zu backend/websocket)
+  # ========================================
+  frontend:
+    <<: *customizable_image
+    container_name: ${COMPOSE_PROJECT_NAME}-frontend
+    command:
+      - nginx-entrypoint.sh
+    environment:
+      TZ: ${TIMEZONE}
+      BACKEND: backend:8000
+      SOCKETIO: websocket:9000
+      FRAPPE_SITE_NAME_HEADER: ${FRAPPE_SITE_NAME_HEADER:-$$host}
+      UPSTREAM_REAL_IP_ADDRESS: ${UPSTREAM_REAL_IP_ADDRESS:-127.0.0.1}
+      UPSTREAM_REAL_IP_HEADER: ${UPSTREAM_REAL_IP_HEADER:-X-Forwarded-For}
+      UPSTREAM_REAL_IP_RECURSIVE: ${UPSTREAM_REAL_IP_RECURSIVE:-off}
+      PROXY_READ_TIMEOUT: ${PROXY_READ_TIMEOUT:-120}
+      CLIENT_MAX_BODY_SIZE: ${CLIENT_MAX_BODY_SIZE:-50m}
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+    depends_on:
+      - backend
+      - websocket
+    healthcheck:
+      # The frontend image has curl but no wget. nginx picks the site from the Host header, so
+      # 127.0.0.1 gets a 404 for site URLs; a static asset proves nginx is serving without a site name.
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8080/assets/frappe/images/frappe-framework-logo.svg || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+    logging: *default_logging
+    labels:
+      - autoheal=true
+      - autoheal.stop.timeout=10
+
+  # ========================================
+  # Socket.IO (Echtzeit-Updates)
+  # ========================================
+  websocket:
+    <<: [*depends_on_configurator, *customizable_image]
+    container_name: ${COMPOSE_PROJECT_NAME}-websocket
+    command:
+      - node
+      - /home/frappe/frappe-bench/apps/frappe/socketio.js
+    environment:
+      TZ: ${TIMEZONE}
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+    logging: *default_logging
+
+  # ========================================
+  # Background-Jobs (RQ-Worker)
+  # queue-long: hier laeuft spaeter der LeadScraper-Scraping-Job
+  # ========================================
+  queue-short:
+    <<: *backend_defaults
+    container_name: ${COMPOSE_PROJECT_NAME}-queue-short
+    environment:
+      TZ: ${TIMEZONE}
+    command: bench worker --queue short,default
+    logging: *default_logging
+
+  queue-long:
+    <<: *backend_defaults
+    container_name: ${COMPOSE_PROJECT_NAME}-queue-long
+    environment:
+      TZ: ${TIMEZONE}
+    command: bench worker --queue long,default,short
+    logging: *default_logging
+
+  # ========================================
+  # Scheduler (Frappes Cron-Aequivalent, "bench schedule")
+  # fuehrt spaeter die scheduler_events des LeadScraper-Plugins aus
+  # ========================================
+  scheduler:
+    <<: *backend_defaults
+    container_name: ${COMPOSE_PROJECT_NAME}-scheduler
+    environment:
+      TZ: ${TIMEZONE}
+    command: bench schedule
+    logging: *default_logging
+
+  # ========================================
+  # Migrator (bench --site all migrate bei jedem Start, No-Op ohne Sites)
+  # ========================================
+  migrator:
+    <<: *backend_defaults
+    container_name: ${COMPOSE_PROJECT_NAME}-migrator
+    entrypoint:
+      - bash
+      - -c
+    command:
+      - >
+        if [ "$$MIGRATE_SITES" != "true" ]; then
+          echo "[migrator] Migration disabled";
+          exit 0;
+        fi;
+        if [ -z "$$(find sites -mindepth 2 -maxdepth 2 -name site_config.json 2>/dev/null)" ]; then
+          echo "[migrator] No sites found, skipping migration";
+          exit 0;
+        fi;
+        echo "[migrator] Migrating all sites";
+        bench --site all migrate;
+    environment:
+      TZ: ${TIMEZONE}
+      MIGRATE_SITES: ${MIGRATE_SITES:-true}
+    restart: on-failure:5
+    logging: *default_logging
+
+  # ========================================
+  # NER-Mini-Dienst (spaCy, Python 3.13) - erkennt Personennamen (Inhaber/
+  # Geschaeftsfuehrer) im Impressum-Text fuer das LeadScraper-Plugin.
+  # Eigenstaendiger Container, da spaCys Kernabhaengigkeit "thinc" kein Wheel
+  # fuer die von Frappe (version-16) verlangte Python-Version (>=3.14) hat -
+  # laeuft daher komplett isoliert vom Frappe-Bench-Python.
+  # Quelle/Build siehe Frappe-Projekte/LeadScraper-Google/ner-service/,
+  # Fallback auf Regex in website_scan.py falls dieser Dienst nicht erreichbar ist.
+  # ========================================
+  ner-service:
+    build:
+      context: https://git.web-seo-consulting.eu/Frappe-Projekte/LeadScraper-Google.git#main:ner-service
+    image: ${COMPOSE_PROJECT_NAME}-ner-service:latest
+    container_name: ${COMPOSE_PROJECT_NAME}-ner-service
+    restart: unless-stopped
+    environment:
+      TZ: ${TIMEZONE}
+    healthcheck:
+      # python:3.13-slim hat kein wget/curl - Health-Check per Python selbst,
+      # ohne zusaetzliches Paket im Image.
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8500/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging: *default_logging
+    labels:
+      - autoheal=true
+      - autoheal.stop.timeout=10
+
+  # ========================================
+  # MariaDB (DB-Backup ueber shyim docker-backup Labels)
+  # ========================================
+  db:
+    image: mariadb:11.8
+    container_name: ${COMPOSE_PROJECT_NAME}-db
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --skip-character-set-client-handshake
+    environment:
+      TZ: ${TIMEZONE}
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD}
+      MARIADB_AUTO_UPGRADE: 1
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      start_period: 30s
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *default_logging
+    labels:
+      # Self-Healing
+      - autoheal=true
+      - autoheal.stop.timeout=30
+      # DB-Backup via shyim (Schedule = 5-Feld-Cron!)
+      - docker-backup.enable=true
+      - docker-backup.db.type=mysql
+      - docker-backup.db.schedule=${BACKUP_SCHEDULE:-}
+      - docker-backup.db.retention=${BACKUP_RETENTION:-}
+
+  # ========================================
+  # Redis Cache (Sessions/Object-Cache, kein Volume, ephemer)
+  # ========================================
+  redis-cache:
+    image: redis:8.6-alpine
+    container_name: ${COMPOSE_PROJECT_NAME}-redis-cache
+    restart: unless-stopped
+    command: >
+      redis-server
+      --requirepass ${REDIS_PASSWORD}
+      --maxmemory 512mb
+      --maxmemory-policy allkeys-lru
+    environment:
+      TZ: ${TIMEZONE}
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "--no-auth-warning", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    logging: *default_logging
+    labels:
+      - autoheal=true
+      - autoheal.stop.timeout=10
+
+  # ========================================
+  # Redis Queue (Background-Jobs, persistent)
+  # ========================================
+  redis-queue:
+    image: redis:8.6-alpine
+    container_name: ${COMPOSE_PROJECT_NAME}-redis-queue
+    restart: unless-stopped
+    command: >
+      redis-server
+      --requirepass ${REDIS_PASSWORD}
+      --appendonly yes
+      --appendfsync everysec
+    environment:
+      TZ: ${TIMEZONE}
+    volumes:
+      - redis-queue-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "--no-auth-warning", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    logging: *default_logging
+    labels:
+      - autoheal=true
+      - autoheal.stop.timeout=10
+
+  # ========================================
+  # Backup-Helper (idle) - Ziel fuer den Ofelia Datei-Backup job-exec
+  # (shyim sichert nur named volumes; sites ist bind-backed -> Ofelia-tar)
+  # ========================================
+  backup-helper:
+    image: alpine:3.21
+    container_name: ${COMPOSE_PROJECT_NAME}-backup-helper
+    command: ["tail", "-f", "/dev/null"]
+    environment:
+      TZ: ${TIMEZONE}
+    restart: unless-stopped
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites:ro
+      - ${BACKUP_PATH:-./volumes/backups}:/backups:rw
+    logging: *default_logging
+    labels:
+      # Datei-Backup via Ofelia: taeglich 05:00 tar.gz (6-Feld-Cron!)
+      - ofelia.enabled=true
+      - ofelia.job-exec.${COMPOSE_PROJECT_NAME}-sites.schedule=0 0 5 * * *
+      - ofelia.job-exec.${COMPOSE_PROJECT_NAME}-sites.command=sh -c "mkdir -p /backups/${COMPOSE_PROJECT_NAME}/sites && tar czf /backups/${COMPOSE_PROJECT_NAME}/sites/sites-$$(date +%Y%m%d-%H%M%S).tar.gz -C /home/frappe/frappe-bench/sites . && find /backups/${COMPOSE_PROJECT_NAME}/sites -name '*.tar.gz' -mtime +${BACKUP_RETENTION:-5} -delete"
+
+# ========================================
+# Networks
+# ========================================
+networks:
+  default:
+    driver: bridge
+
+# ========================================
+# Volumes (named volumes mit bind-Device -> Daten im ./volumes Ordner)
+# Hinweis: ${PWD} -> compose IMMER aus diesem Stack-Verzeichnis starten.
+# Verzeichnisse muessen vor dem ersten Start existieren:
+#   mkdir -p volumes/{sites,db,redis-queue,backups}
+# ========================================
+volumes:
+  sites:
+    driver: local
+    driver_opts:
+      device: ${PWD}/volumes/sites
+      o: bind
+      type: none
+
+  db-data:
+    driver: local
+    driver_opts:
+      device: ${PWD}/volumes/db
+      o: bind
+      type: none
+
+  redis-queue-data:
+    driver: local
+    driver_opts:
+      device: ${PWD}/volumes/redis-queue
+      o: bind
+      type: none
+# ========================================
+# Frappe CRM + ERPNext - docker-compose.yml - ENDE
+# ========================================
