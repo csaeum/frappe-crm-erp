@@ -225,7 +225,7 @@ services:
   # MariaDB (DB-Backup ueber shyim docker-backup Labels)
   # ========================================
   db:
-    image: mariadb:11.8
+    image: mariadb:13.1
     container_name: ${COMPOSE_PROJECT_NAME}-db
     restart: unless-stopped
     command:
